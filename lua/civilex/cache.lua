@@ -213,8 +213,9 @@ function M.to_entry(image)
 	}
 end
 
-function M.thumb_path(id)
-	return cfg.cache_dir .. "/thumbs/" .. tostring(id) .. ".jpg"
+function M.thumb_path(id, kind)
+	local suf = kind == "video" and "-vid3.jpg" or ".jpg"
+	return cfg.cache_dir .. "/thumbs/" .. tostring(id) .. suf
 end
 
 function M.full_path(id)
@@ -270,7 +271,7 @@ local function download(entry, path, width, callbacks)
 			local frame = path .. ".frame.jpg"
 			vim.loop.fs_unlink(frame)
 			vim.system({
-				"ffmpeg", "-y", "-i", part, "-frames:v", "1", frame,
+				"ffmpeg", "-y", "-i", part, "-vf", "scale=480:-2", "-frames:v", "1", frame,
 			}, { text = false }, function(ff)
 				local pending = callbacks[entry.id]
 				callbacks[entry.id] = nil
@@ -315,7 +316,8 @@ local function ensure(entry, path, width, callbacks, cb)
 end
 
 function M.ensure_thumb(entry, cb)
-	ensure(entry, M.thumb_path(entry.id), 480, inflight, cb)
+	local kind = (type(entry.url) == "string" and (entry.url:match("%.mp4") or entry.url:match("%.webm") or entry.url:match("%.mov"))) and "video" or nil
+	ensure(entry, M.thumb_path(entry.id, kind), 480, inflight, cb)
 end
 
 function M.ensure_full(entry, cb)
