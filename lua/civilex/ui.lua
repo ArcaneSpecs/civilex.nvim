@@ -1044,38 +1044,8 @@ local function open_preview()
 		return
 	end
 	if is_video(entry) then
-		local buf = vim.api.nvim_create_buf(false, true)
-		vim.bo[buf].bufhidden = "wipe"
-		local W, H = vim.o.columns, vim.o.lines
-		local win = vim.api.nvim_open_win(buf, false, {
-			relative = "editor",
-			width = W - 4,
-			height = H - 4,
-			row = 2,
-			col = 2,
-			border = "rounded",
-			style = "minimal",
-			zindex = 100,
-			title = " Video · <Tab>/<Esc>/q back ",
-			title_pos = "center",
-		})
-		vim.wo[win].winhighlight = "NormalFloat:Normal"
-		s.preview_win = win
-		s.preview_buf = buf
-		s.preview_entry = entry
-		s.preview_return_win = vim.api.nvim_get_current_win()
-		local opts = { buffer = buf, nowait = true }
-		vim.keymap.set("n", "<Tab>", close_preview, opts)
-		vim.keymap.set("n", "<Esc>", close_preview, opts)
-		vim.keymap.set("n", "q", close_preview, opts)
-		vim.keymap.set("t", "<Esc>", [[<C-\><C-n>]], opts)
-		vim.api.nvim_set_current_win(win)
-		local cmd = { "mpv", "--loop-file=inf", "--really-quiet", "--no-osc", "--no-osd-bar", "--vo=kitty", "--vo-kitty-use-shm=yes", entry.url }
-		vim.fn.termopen(cmd, { on_exit = function()
-			vim.schedule(function()
-				if s.preview_buf == buf then close_preview() end
-			end)
-		end })
+		vim.fn.jobstart({ "mpv", "--loop-file=inf", "--really-quiet", entry.url }, { detach = true })
+		vim.notify("civilex: playing video in mpv", vim.log.levels.INFO)
 		return
 	end
 
@@ -1543,7 +1513,11 @@ local function map_keys(buf)
 		pcall(function()
 			if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then
 				vim.api.nvim_win_call(s.details_win, function()
-					vim.cmd("normal! 5\\<C-e>")
+					local view = vim.fn.winsaveview()
+					local maxline = vim.fn.line("$")
+					view.lnum = math.min(maxline, view.lnum + 5)
+					view.topline = math.min(math.max(1, maxline - vim.api.nvim_win_get_height(0) + 1), view.topline + 5)
+					vim.fn.winrestview(view)
 				end)
 				local pos = vim.api.nvim_win_get_cursor(s.details_win)
 				s.details_scroll = math.max(0, pos[1] - 1)
@@ -1555,7 +1529,10 @@ local function map_keys(buf)
 		pcall(function()
 			if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then
 				vim.api.nvim_win_call(s.details_win, function()
-					vim.cmd("normal! 5\\<C-y>")
+					local view = vim.fn.winsaveview()
+					view.lnum = math.max(1, view.lnum - 5)
+					view.topline = math.max(1, view.topline - 5)
+					vim.fn.winrestview(view)
 				end)
 				local pos = vim.api.nvim_win_get_cursor(s.details_win)
 				s.details_scroll = math.max(0, pos[1] - 1)
