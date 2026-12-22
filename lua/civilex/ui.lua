@@ -16,7 +16,11 @@ vim.api.nvim_set_hl(0, "CivilexIcon", { default = true, bold = true, fg = "#bb9a
 vim.api.nvim_set_hl(0, "CivilexValue", { default = true, fg = "#7dcfff" })
 vim.api.nvim_set_hl(0, "CivilexPrompt", { default = true, fg = "#c0caf5" })
 vim.api.nvim_set_hl(0, "CivilexNegative", { default = true, fg = "#f7768e" })
-vim.api.nvim_set_hl(0, "CivilexLike", { default = true, fg = "#ff9e64" })
+vim.api.nvim_set_hl(0, "CivilexLike", { default = true, fg = "#f7768e" })
+vim.api.nvim_set_hl(0, "CivilexModel", { default = true, fg = "#9ece6a" })
+vim.api.nvim_set_hl(0, "CivilexGen", { default = true, fg = "#7dcfff" })
+vim.api.nvim_set_hl(0, "CivilexTag", { default = true, fg = "#ff9e64" })
+vim.api.nvim_set_hl(0, "CivilexSource", { default = true, fg = "#bb9af7" })
 
 M.state = {
 	active = false,
@@ -123,8 +127,9 @@ local function set_lines(buf, lines)
 end
 
 local function wrap_lines(text, width)
+	width = tonumber(width) or 76
 	local lines = {}
-	for paragraph in (text .. "\n"):gmatch("([^\n]*)\n") do
+	for paragraph in (tostring(text or "") .. "\n"):gmatch("([^\n]*)\n") do
 		local line = ""
 		for word in paragraph:gmatch("%S+") do
 			if #line > 0 and #line + #word + 1 > width then
@@ -175,11 +180,11 @@ local function bar_line()
 	elseif not s.thumbnails then
 		return " ⌕ / filter loaded list (Enter to apply)"
 	end
-	return " ⌕ / prompt keywords (Enter to search)"
+	return " ❯ "
 end
 
 local function hints_line()
-	return " <CR> insert  N neg  y copy  o post  v list  <Tab> image  /a search  m base  M models  s sort  t site  <Esc> back  q"
+	return " <CR> Insert  N Neg  Y Copy  o Post  v List  <Tab> Image  / Search  m Base  M Models  s Sort  t Site  c Cache  <Esc> Back  q Quit"
 end
 
 local function detail_headers()
@@ -315,8 +320,8 @@ local function highlights_bar(lines)
 	local s = M.state
 	local n = #lines
 	highlight_range(s.gallery_buf, 0, 0, #(lines[1] or ""), "CivilexTitle")
-	highlight_range(s.gallery_buf, n - 2, 0, #(lines[n - 1] or ""), "CivilexBar")
-	highlight_range(s.gallery_buf, n - 1, 0, #(lines[n] or ""), "CivilexDim")
+	highlight_range(s.gallery_buf, n - 2, 0, #(lines[n - 1] or ""), "CivilexDim")
+	highlight_range(s.gallery_buf, n - 1, 0, #(lines[n] or ""), "CivilexBar")
 end
 
 local function update_title()
@@ -329,8 +334,8 @@ local function update_title()
 end
 
 local function footer(lines)
-	lines[#lines + 1] = bar_line()
 	lines[#lines + 1] = hints_line()
+	lines[#lines + 1] = bar_line()
 end
 
 local function render_menu()
@@ -377,8 +382,8 @@ local function render_gallery()
 	if sig == s.rendered_sig then
 		local lines = vim.api.nvim_buf_get_lines(s.gallery_buf, 0, -1, false)
 		lines[1] = title_line()
-		lines[#lines - 1] = bar_line()
-		lines[#lines] = hints_line()
+		lines[#lines - 1] = hints_line()
+		lines[#lines] = bar_line()
 		set_lines(s.gallery_buf, lines)
 		vim.api.nvim_buf_clear_namespace(s.gallery_buf, hl_ns, 0, -1)
 		highlights_bar(lines)
@@ -471,13 +476,13 @@ render_details = function()
 	local function mark(row, start, stop, group)
 		marks[#marks + 1] = { row, start, stop, group }
 	end
-	local function section(icon, name, icon_hl)
+	local function section(icon, name, icon_hl, label_hl)
 		local row = #lines
 		lines[#lines + 1] = " " .. icon .. " " .. name
 		local text = lines[row + 1]
 		lines[#lines + 1] = ""
 		mark(row, 1, 1 + #icon, icon_hl or "CivilexIcon")
-		mark(row, 2 + #icon, #text, "CivilexLabel")
+		mark(row, 2 + #icon, #text, label_hl or "CivilexLabel")
 	end
 	local function field(label, value, value_hl)
 		local row = #lines
@@ -520,12 +525,12 @@ render_details = function()
 			lines[#lines + 1] = "  No prompt selected."
 			mark(3, 0, #(lines[4] or ""), "CivilexDim")
 		else
-			section("✦", "PROMPT")
+			section("✦", "PROMPT", "CivilexIcon", "CivilexLabel")
 			body(entry.prompt, "CivilexPrompt")
 
 			if entry.negative and entry.negative ~= "" then
 				lines[#lines + 1] = ""
-				section("⊘", "NEGATIVE PROMPT", "CivilexNegative")
+				section("⊘", "NEGATIVE PROMPT", "CivilexNegative", "CivilexNegative")
 				body(entry.negative, "CivilexNegative")
 			end
 
@@ -551,18 +556,18 @@ render_details = function()
 				end
 				if #loras > 0 then
 					lines[#lines + 1] = ""
-					section("◆", "LORAS")
+					section("◆", "LORAS", "CivilexModel", "CivilexModel")
 					start = #lines
 					vim.list_extend(lines, loras)
 					for row = start, #lines - 1 do
 						mark(row, 2, 3, "CivilexIcon")
-						mark(row, 3, #(lines[row + 1] or ""), "CivilexValue")
+						mark(row, 3, #(lines[row + 1] or ""), "CivilexModel")
 					end
 				end
 			end
 
 			lines[#lines + 1] = ""
-			section("⚙", "GENERATION")
+			section("⚙", "GENERATION", "CivilexGen", "CivilexGen")
 			for _, item in ipairs({
 				{ "Base model", entry.baseModel },
 				{ "Model", meta.model },
@@ -576,13 +581,24 @@ render_details = function()
 				{ "VAE", type(meta.vaes) == "table" and #meta.vaes > 0 and table.concat(meta.vaes, ", ") or nil },
 			}) do
 				if item[2] ~= nil then
-					field(item[1], item[2])
+					field(item[1], item[2], "CivilexGen")
+				end
+			end
+
+			if type(entry.tags) == "table" and #entry.tags > 0 then
+				lines[#lines + 1] = ""
+				section("#", "TAGS", "CivilexTag", "CivilexTag")
+				local w = 76
+				pcall(function() if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then w = math.max(20, vim.api.nvim_win_get_width(s.details_win) - 4) end end)
+				for _, tline in ipairs(wrap_lines(table.concat(entry.tags, ", "), w)) do
+					lines[#lines + 1] = "  " .. tline
+					mark(#lines - 1, 2, #(lines[#lines] or ""), "CivilexTag")
 				end
 			end
 
 			lines[#lines + 1] = ""
-			section("◉", "SOURCE")
-			field("♥ Likes", entry.likes, "CivilexLike")
+			section("◉", "SOURCE", "CivilexSource", "CivilexSource")
+			field("Likes", "♥ " .. tostring(entry.likes), "CivilexLike")
 			field("Author", entry.username or "unknown")
 			field("Created", entry.createdAt or "unknown")
 			field("Post", s.cfg.api_base .. "/posts/" .. tostring(entry.postId or entry.id))
@@ -646,7 +662,7 @@ end
 
 local function finish_input()
 	local s = M.state
-	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 2
+	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 1
 	local line = vim.api.nvim_buf_get_lines(s.gallery_buf, row, row + 1, false)[1] or ""
 	local query = vim.trim(line:sub(#s.input_prefix + 1))
 	s.input = false
@@ -661,7 +677,7 @@ local function guard_input()
 	if not s.active or not s.input or not vim.api.nvim_win_is_valid(s.gallery_win) then
 		return
 	end
-	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 2
+	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 1
 	local line = vim.api.nvim_buf_get_lines(s.gallery_buf, row, row + 1, false)[1] or ""
 	local prefix = s.input_prefix
 	local min = #prefix
@@ -686,10 +702,14 @@ end
 
 local function start_input(prefix)
 	local s = M.state
+	if not (s.gallery_win and vim.api.nvim_win_is_valid(s.gallery_win)) then return end
+	if vim.api.nvim_get_current_win() ~= s.gallery_win then
+		vim.api.nvim_set_current_win(s.gallery_win)
+	end
 	s.input = true
 	s.input_prefix = prefix
 	s.input_restore = s.filter
-	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 2
+	local row = vim.api.nvim_buf_line_count(s.gallery_buf) - 1
 	local text = prefix .. s.filter
 	vim.bo[s.gallery_buf].modifiable = true
 	vim.api.nvim_buf_set_lines(s.gallery_buf, row, row + 1, false, { text })
@@ -698,6 +718,9 @@ local function start_input(prefix)
 	vim.api.nvim_win_set_cursor(s.gallery_win, { row + 1, #text })
 	vim.schedule(function()
 		if s.active and s.input and vim.api.nvim_win_is_valid(s.gallery_win) then
+			if vim.api.nvim_get_current_win() ~= s.gallery_win then
+				pcall(vim.api.nvim_set_current_win, s.gallery_win)
+			end
 			vim.api.nvim_win_set_cursor(s.gallery_win, { row + 1, #text })
 			vim.cmd("startinsert!")
 		end
@@ -854,7 +877,7 @@ local function continue_search()
 				end
 				update_entries()
 				if s.loading then
-					vim.defer_fn(step, 180)
+					vim.defer_fn(step, 40)
 				end
 			end)
 		end)
@@ -874,13 +897,13 @@ local function search_keywords(query)
 		return
 	end
 	local label = query ~= "" and query or ("base:" .. base)
-	local key = cache.scope_key(s.cfg.site, "search-" .. ((label .. "-" .. base .. "-" .. (s.cfg.fetch.sort or "")):lower():gsub("[^%w]+", "-")))
+	local key = cache.scope_key(s.cfg.site, "search-" .. ((label .. "-" .. base .. "-" .. (s.cfg.fetch.period or "") .. "-" .. (s.cfg.fetch.sort or "")):lower():gsub("[^%w]+", "-")))
 	local opts = {
 		words = words,
 		base_model = base ~= "" and base or nil,
 		key = key,
 		cursor = cache.load_cursor(key),
-		period = "AllTime",
+		period = s.cfg.fetch.period,
 		limit = s.cfg.fetch.search_limit,
 	}
 	s.token = (s.token or 0) + 1
@@ -910,7 +933,7 @@ local function fetch_scope(opts, key, title)
 	local s = M.state
 	s.token = (s.token or 0) + 1
 	local token = s.token
-	s.loading = nil
+	s.loading = "loading…"
 	s.scope_opts = opts or {}
 	s.scope_key = key
 	s.search_opts = nil
@@ -920,26 +943,47 @@ local function fetch_scope(opts, key, title)
 	s.all_entries = cache.load(key)
 	M.actions.apply_filter(s.filter)
 	vim.notify("civilex: fetching " .. title .. " from " .. s.cfg.api_base .. "…", vim.log.levels.INFO)
-	api.images(s.cfg, s.scope_opts, s.cfg.fetch.pages, function(images, cursor)
-		local entries = {}
-		for _, image in ipairs(images) do
-			local entry = cache.to_entry(image)
-			if entry and entry.likes >= s.cfg.fetch.min_likes then
-				entries[#entries + 1] = entry
-			end
-		end
-		cache.append(key, entries)
-		cache.save_cursor(key, cursor)
-		vim.schedule(function()
-			if not s.active or s.token ~= token then
-				return
-			end
-			s.next_cursor = cursor
-			s.mode = "gallery"
-			s.all_entries = cache.load(key)
+	local cursor = nil
+	local page = 0
+	local function step()
+		if not s.active or s.token ~= token then return end
+		page = page + 1
+		if page > (s.cfg.fetch.pages or 1) then
+			s.loading = nil
 			update_entries()
+			return
+		end
+		local req = vim.tbl_extend("force", {}, s.scope_opts)
+		req.cursor = cursor
+		api.images_page(s.cfg, req, function(data)
+			if not s.active or s.token ~= token then return end
+			local entries = {}
+			for _, image in ipairs((data and data.items) or {}) do
+				local entry = cache.to_entry(image)
+				if entry and entry.likes >= s.cfg.fetch.min_likes then
+					entries[#entries + 1] = entry
+				end
+			end
+			if s.scope_key then
+				cache.append(s.scope_key, entries)
+				cache.save_cursor(s.scope_key, (data and data.metadata or {}).nextCursor)
+			end
+			cursor = (data and data.metadata or {}).nextCursor
+			vim.schedule(function()
+				if not s.active or s.token ~= token then return end
+				s.next_cursor = cursor
+				s.all_entries = s.scope_key and cache.load(s.scope_key) or s.all_entries
+				update_entries()
+				if cursor and page < (s.cfg.fetch.pages or 1) then
+					vim.defer_fn(step, 20)
+				else
+					s.loading = nil
+					update_entries()
+				end
+			end)
 		end)
-	end)
+	end
+	step()
 end
 
 local function set_menu(mode, items, title)
@@ -1136,7 +1180,7 @@ M.actions = {
 	end,
 	start_search = function()
 		local s = M.state
-		start_input(s.mode == "gallery" and "⌕ / " or "⌕ ")
+		start_input(" ❯ ")
 	end,
 	submit_input = function()
 		local s = M.state
@@ -1149,9 +1193,11 @@ M.actions = {
 		s.filter = query
 		if s.mode == "models" then
 			M.actions.load_models(query)
-		elseif s.mode == "tags" or s.mode == "base_models" then
+		elseif s.mode == "tags" or s.mode == "base_models" or s.mode == "cache" then
 			M.actions.apply_filter(query)
 		elseif s.mode == "gallery" and s.scope_opts and (s.scope_opts.modelVersionId or s.scope_opts.tags) and not s.search_opts then
+			M.actions.apply_filter(query)
+		elseif s.mode == "gallery" and not s.search_opts and s.scope_key and ((s.scope_opts == nil) or (not s.scope_opts.modelVersionId and not s.scope_opts.tags and not s.scope_opts.baseModels)) then
 			M.actions.apply_filter(query)
 		elseif s.mode == "gallery" and not s.thumbnails and not s.search_opts and not (s.base_model and s.base_model ~= "") then
 			M.actions.apply_filter(query)
@@ -1255,6 +1301,16 @@ M.actions = {
 		s.menu_items_all = items
 		set_menu("base_models", items, "Base Models")
 	end,
+	load_cache_scopes = function()
+		local s = M.state
+		if s.mode == "gallery" then
+			save_menu_return()
+		end
+		local items = cache.list_scopes()
+		table.insert(items, 1, { key = "__all__", text = "All cached images", path = nil })
+		s.menu_items_all = items
+		set_menu("cache", items, "Cached Scopes")
+	end,
 	cycle_model_sort = function()
 		local s = M.state
 		if s.mode == "models" then
@@ -1279,11 +1335,24 @@ M.actions = {
 			end
 		end
 		s.cfg.fetch.sort = sorts[idx]
+		if s.title and s.title:match("^Cache:") then
+			local sort = s.cfg.fetch.sort
+			local list = s.all_entries or {}
+			table.sort(list, function(a,b)
+				if sort == "Newest" then return (a.createdAt or "") > (b.createdAt or "") end
+				if sort == "Oldest" then return (a.createdAt or "") < (b.createdAt or "") end
+				if sort == "Most Comments" then return ((a.stats and a.stats.commentCount) or 0) > ((b.stats and b.stats.commentCount) or 0) end
+				return (a.likes or 0) > (b.likes or 0)
+			end)
+			s.all_entries = list
+			M.actions.apply_filter(s.filter)
+			vim.notify("civilex: sort " .. sort, vim.log.levels.INFO)
+			return
+		end
 		vim.notify("civilex: sort " .. s.cfg.fetch.sort, vim.log.levels.INFO)
 		if s.search_opts then
 			M.actions.refresh()
 		elseif s.scope_opts and (s.scope_opts.modelVersionId or s.scope_opts.tags or s.scope_opts.baseModels) then
-			-- refetch same scope with new sort
 			local key = cache.scope_key(s.cfg.site, (s.scope_key or "scope") .. "-" .. s.cfg.fetch.sort:lower():gsub("[^%w]+","-"))
 			fetch_scope(s.scope_opts, key, s.title)
 		else
@@ -1353,6 +1422,19 @@ M.actions = {
 			end
 		elseif s.mode == "tags" then
 			M.actions.load_models("", { tag = item.text })
+		elseif s.mode == "cache" then
+			s.menu_return = nil
+			s.mode = "gallery"
+			s.scope_key = item.key
+			s.scope_opts = {}
+			s.search_opts = nil
+			s.base_model = nil
+			s.filter = ""
+			s.query = ""
+			s.title = item.key == "__all__" and "Cache: all" or ("Cache: " .. item.key)
+			s.all_entries = item.key == "__all__" and cache.load_all() or cache.load(item.key)
+			s.next_cursor = nil
+			M.actions.apply_filter("")
 		end
 	end,
 	load_more = function()
@@ -1407,6 +1489,15 @@ M.actions = {
 	end,
 	refresh = function()
 		local s = M.state
+		if s.title and s.title:match("^Cache:") then
+			if s.scope_key == "__all__" then
+				s.all_entries = cache.load_all()
+			else
+				s.all_entries = cache.load(s.scope_key)
+			end
+			M.actions.apply_filter(s.filter)
+			return
+		end
 		if s.search_opts then
 			cache.save_cursor(s.search_opts.key, nil)
 			search_keywords(s.query)
@@ -1444,6 +1535,8 @@ M.actions = {
 			close_preview()
 		elseif s.mode ~= "gallery" and restore_menu_return() then
 			return
+		elseif s.mode == "gallery" and s.title and s.title:match("^Cache:") then
+			M.actions.default_scope()
 		else
 			M.close()
 		end
@@ -1461,11 +1554,16 @@ M.actions = {
 }
 
 local function map_keys(buf)
+	local is_gallery = (buf == M.state.gallery_buf)
 	local map = function(key, action, desc)
 		vim.keymap.set("n", key, function()
 			local fn = type(action) == "function" and action or M.actions[action]
 			fn()
 		end, { buffer = buf, desc = desc, nowait = true })
+	end
+	local gmap = function(key, action, desc)
+		if not is_gallery then return end
+		map(key, action, desc)
 	end
 	local row_step = function()
 		return M.state.mode == "gallery"
@@ -1478,34 +1576,34 @@ local function map_keys(buf)
 		return M.state.geometry.visible or 1
 	end
 
-	map("j", function()
+	gmap("j", function()
 		move(row_step())
 	end, "Next row")
-	map("k", function()
+	gmap("k", function()
 		move(-row_step())
 	end, "Previous row")
-	map("l", function()
+	gmap("l", function()
 		move(1)
 	end, "Next item")
-	map("h", function()
+	gmap("h", function()
 		move(-1)
 	end, "Previous item")
-	map("<Down>", function()
+	gmap("<Down>", function()
 		move(row_step())
 	end, "Next row")
-	map("<Up>", function()
+	gmap("<Up>", function()
 		move(-row_step())
 	end, "Previous row")
-	map("<Right>", function()
+	gmap("<Right>", function()
 		move(1)
 	end, "Next item")
-	map("<Left>", function()
+	gmap("<Left>", function()
 		move(-1)
 	end, "Previous item")
-	map("<C-d>", function()
+	gmap("<C-d>", function()
 		move(page_step())
 	end, "Next page")
-	map("<C-u>", function()
+	gmap("<C-u>", function()
 		move(-page_step())
 	end, "Previous page")
 	map("<C-j>", function()
@@ -1539,9 +1637,62 @@ local function map_keys(buf)
 			end
 		end)
 	end, "Scroll details up")
-	map("<ScrollWheelDown>", function() move(row_step()) end, "Scroll down")
-	map("<ScrollWheelUp>", function() move(-row_step()) end, "Scroll up")
-	vim.keymap.set("n", "<LeftMouse>", function()
+	map("<C-l>", function()
+		local s = M.state
+		if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then
+			vim.api.nvim_set_current_win(s.details_win)
+		end
+	end, "Focus details")
+	map("<C-h>", function()
+		local s = M.state
+		if s.gallery_win and vim.api.nvim_win_is_valid(s.gallery_win) then
+			vim.api.nvim_set_current_win(s.gallery_win)
+		end
+	end, "Focus gallery")
+	map("gx", function()
+		local s = M.state
+		local line = vim.api.nvim_get_current_line()
+		local user = line:match("Author:%s+(.+)")
+		if user and s.entries[s.selected] and s.entries[s.selected].username then
+			vim.fn.system({ "xdg-open", s.cfg.api_base .. "/user/" .. s.entries[s.selected].username })
+			return
+		end
+		local url = line:match("(https?://%S+)")
+		if url then vim.fn.system({ "xdg-open", url }) end
+	end, "Open link")
+	gmap("<ScrollWheelDown>", function() move(row_step()) end, "Scroll down")
+	gmap("<ScrollWheelUp>", function() move(-row_step()) end, "Scroll up")
+	gmap("G", function()
+		local s=M.state; local list=s.mode=="gallery" and s.entries or s.menu_items
+		if #list==0 then return end; s.selected=#list; update_selection()
+	end, "Bottom")
+	if is_gallery then
+		vim.keymap.set("n","gg", function()
+			local s=M.state; local list=s.mode=="gallery" and s.entries or s.menu_items
+			if #list==0 then return end; s.selected=1; update_selection()
+		end, { buffer=buf, nowait=true, desc="Top" })
+	end
+	gmap("_", function()
+		local s=M.state
+		if s.mode~="gallery" or not s.thumbnails or not require("snacks").image.supports_terminal() then s.selected=s.page_start; update_selection(); return end
+		local g=s.geometry; local cols=g.cols or 1
+		local row=math.floor((s.selected - s.page_start)/cols)
+		s.selected=math.min(#s.entries, s.page_start + row*cols)
+		update_selection()
+	end, "Line start")
+	gmap("$", function()
+		local s=M.state
+		if s.mode~="gallery" or not s.thumbnails or not require("snacks").image.supports_terminal() then
+			local list=s.mode=="gallery" and s.entries or s.menu_items
+			local g=s.geometry; local visible=g.visible or #list
+			s.selected=math.min(#list, s.page_start + visible - 1); update_selection(); return
+		end
+		local g=s.geometry; local cols=g.cols or 1
+		local row=math.floor((s.selected - s.page_start)/cols)
+		s.selected=math.min(#s.entries, s.page_start + row*cols + cols - 1)
+		update_selection()
+	end, "Line end")
+	if is_gallery then vim.keymap.set("n", "<LeftMouse>", function()
 		local s = M.state
 		local m = vim.fn.getmousepos()
 		if s.mode ~= "gallery" or not s.thumbnails or not require("snacks").image.supports_terminal() then
@@ -1572,8 +1723,8 @@ local function map_keys(buf)
 			s.selected = idx
 			update_selection()
 		end
-	end, { buffer = buf, nowait = true, desc = "Select image" })
-	vim.keymap.set("n", "<2-LeftMouse>", function()
+	end, { buffer = buf, nowait = true, desc = "Select image" }) end
+	if is_gallery then vim.keymap.set("n", "<2-LeftMouse>", function()
 		local s = M.state
 		local m = vim.fn.getmousepos()
 		if s.mode ~= "gallery" then return end
@@ -1590,9 +1741,20 @@ local function map_keys(buf)
 			end
 		end
 		open_preview()
-	end, { buffer = buf, nowait = true, desc = "Open preview" })
+	end, { buffer = buf, nowait = true, desc = "Open preview" }) end
 	map("<CR>", function()
-		if M.state.mode == "gallery" then
+		local s = M.state
+		if not is_gallery then
+			local line = vim.api.nvim_get_current_line()
+			local user = line:match("Author:%s+(.+)")
+			if user and s.entries[s.selected] and s.entries[s.selected].username then
+				vim.fn.system({ "xdg-open", s.cfg.api_base .. "/user/" .. s.entries[s.selected].username })
+				return
+			end
+			local url = line:match("(https?://%S+)")
+			if url then vim.fn.system({ "xdg-open", url }); return end
+		end
+		if s.mode == "gallery" then
 			M.actions.insert_prompt()
 		else
 			M.actions.confirm_menu()
@@ -1616,6 +1778,7 @@ local function map_keys(buf)
 		M.actions.load_models("")
 	end, "Browse models")
 	map("t", "switch_site", "Switch site (.com/.red)")
+	map("c", "load_cache_scopes", "Cached scopes")
 	map("T", "load_tags", "Browse tags")
 	map("L", "load_more", "Load more")
 	map("r", "refresh", "Refresh")
@@ -1719,7 +1882,7 @@ function M.open(cfg, start_mode)
 		height = height,
 		row = row,
 		col = col,
-		border = "rounded",
+		border = "single",
 		zindex = 50,
 		title = " Civilex Browser ",
 		title_pos = "center",
@@ -1731,14 +1894,14 @@ function M.open(cfg, start_mode)
 		height = height,
 		row = row,
 		col = col + left_w + 1,
-		border = "rounded",
+		border = "single",
 		zindex = 50,
 		title = " Prompt Details ",
 		title_pos = "center",
 		style = "minimal",
 	})
-	vim.wo[gallery_win].winhighlight = "NormalFloat:Normal"
-	vim.wo[details_win].winhighlight = "NormalFloat:Normal"
+	vim.wo[gallery_win].winhighlight = "NormalFloat:Normal,FloatBorder:CivilexGen"
+	vim.wo[details_win].winhighlight = "NormalFloat:Normal,FloatBorder:FloatBorder"
 
 	s.active = true
 	s.cfg = cfg
@@ -1798,6 +1961,43 @@ function M.open(cfg, start_mode)
 	s.gallery_cfg = vim.api.nvim_win_get_config(gallery_win)
 	s.thumb_wins = {}
 	s.augroup = vim.api.nvim_create_augroup("civilex_ui", { clear = true })
+	vim.api.nvim_create_autocmd("WinEnter", {
+		group = s.augroup,
+		callback = function()
+			local st = M.state
+			if not st.active then return end
+			if st.gallery_win and vim.api.nvim_win_is_valid(st.gallery_win) then
+				vim.wo[st.gallery_win].winhighlight = "NormalFloat:Normal,FloatBorder:" .. ((vim.api.nvim_get_current_win() == st.gallery_win) and "CivilexGen" or "Comment")
+			end
+			if st.details_win and vim.api.nvim_win_is_valid(st.details_win) then
+				vim.wo[st.details_win].winhighlight = "NormalFloat:Normal,FloatBorder:" .. ((vim.api.nvim_get_current_win() == st.details_win) and "CivilexGen" or "Comment")
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd("VimResized", {
+		group = s.augroup,
+		callback = function()
+			vim.defer_fn(function()
+				local st = M.state
+				if not st.active then return end
+				local ui = st.cfg.ui
+				local W, H = vim.o.columns, vim.o.lines
+				local width = math.max(60, math.floor(W * ui.width))
+				local height = math.max(16, math.floor(H * ui.height))
+				local right_w = math.min(ui.details_width, math.floor(width * 0.36))
+				local left_w = width - right_w - 1
+				local row = math.max(0, math.floor((H - height) / 2))
+				local col = math.max(0, math.floor((W - width) / 2))
+				local cfg_g = { relative = "editor", width = left_w, height = height, row = row, col = col }
+				local cfg_d = { relative = "editor", width = right_w, height = height, row = row, col = col + left_w + 1 }
+				if st.gallery_win and vim.api.nvim_win_is_valid(st.gallery_win) then pcall(vim.api.nvim_win_set_config, st.gallery_win, cfg_g) end
+				if st.details_win and vim.api.nvim_win_is_valid(st.details_win) then pcall(vim.api.nvim_win_set_config, st.details_win, cfg_d) end
+				st.gallery_cfg = st.gallery_win and vim.api.nvim_win_is_valid(st.gallery_win) and vim.api.nvim_win_get_config(st.gallery_win) or st.gallery_cfg
+				render_gallery()
+				render_details()
+			end, 60)
+		end,
+	})
 
 	map_keys(gallery_buf)
 	map_keys(details_buf)

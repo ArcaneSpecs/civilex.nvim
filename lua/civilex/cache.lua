@@ -93,6 +93,56 @@ function M.clear()
 	end
 end
 
+function M.list_scopes()
+	local out = {}
+	for _, path in ipairs(vim.fn.glob(cfg.cache_dir .. "/scopes/*/*.jsonl", false, true)) do
+		local name = path:match("/scopes/(.+)%.jsonl$")
+		if name then
+			local n = 0
+			local f = io.open(path, "r")
+			if f then
+				for _ in f:lines() do n = n + 1 end
+				f:close()
+			end
+			out[#out+1] = { key = name, text = string.format("%-50s %5d items", name, n), path = path }
+		end
+	end
+	table.sort(out, function(a,b) return a.key < b.key end)
+	return out
+end
+
+function M.load_all()
+	local entries = {}
+	local seen = {}
+	for _, item in ipairs(M.list_scopes()) do
+		for _, entry in ipairs(M.load(item.key)) do
+			if entry.id and not seen[entry.id] then
+				seen[entry.id] = true
+				entries[#entries+1] = entry
+			end
+		end
+	end
+	return entries
+end
+
+function M.list_scopes()
+	local out = {}
+	for _, path in ipairs(vim.fn.glob(cfg.cache_dir .. "/scopes/*/*.jsonl", false, true)) do
+		local name = path:match("/scopes/(.+)%.jsonl$")
+		if name then
+			local n = 0
+			local f = io.open(path, "r")
+			if f then
+				for _ in f:lines() do n = n + 1 end
+				f:close()
+			end
+			out[#out+1] = { key = name, text = string.format("%-50s %5d items", name, n), path = path }
+		end
+	end
+	table.sort(out, function(a,b) return a.key < b.key end)
+	return out
+end
+
 function M.to_entry(image)
 	local meta = type(image.meta) == "table" and image.meta or {}
 	local prompt = type(meta.prompt) == "string" and vim.trim(meta.prompt) or ""
