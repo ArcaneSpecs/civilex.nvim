@@ -85,6 +85,7 @@ function M.images_page(cfg, opts, cb)
 		withMeta = true,
 		withTags = true,
 		modelVersionId = opts.modelVersionId,
+		baseModels = opts.baseModels,
 		tags = opts.tags,
 		cursor = opts.cursor,
 	}
@@ -102,6 +103,7 @@ function M.images(cfg, opts, pages, cb)
 		end
 		M.images_page(cfg, {
 			modelVersionId = opts.modelVersionId,
+			baseModels = opts.baseModels,
 			tags = opts.tags,
 			period = opts.period,
 			cursor = cursor,

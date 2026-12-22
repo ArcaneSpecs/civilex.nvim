@@ -187,6 +187,16 @@ function M.valid_image(path)
 		or head:sub(1, 3) == "GIF"
 end
 
+local function is_mp4(path)
+	local f = io.open(path, "rb")
+	if not f then
+		return false
+	end
+	local h = f:read(8) or ""
+	f:close()
+	return h:sub(5, 8) == "ftyp"
+end
+
 local function download(entry, path, width, callbacks)
 	local url = require("civilex.api").thumbnail_url(entry.url, width)
 		or (width == 480 and type(entry.thumbnail) == "string" and entry.thumbnail or nil)
@@ -205,9 +215,30 @@ local function download(entry, path, width, callbacks)
 		"-H", "User-Agent: " .. UA,
 		"-o", part, url,
 	}, { text = false }, function(res)
+		local ok = res.code == 0 and M.valid_image(part)
+		if not ok and res.code == 0 and is_mp4(part) then
+			local frame = path .. ".frame.jpg"
+			vim.loop.fs_unlink(frame)
+			vim.system({
+				"ffmpeg", "-y", "-i", part, "-frames:v", "1", frame,
+			}, { text = false }, function(ff)
+				local pending = callbacks[entry.id]
+				callbacks[entry.id] = nil
+				local fok = ff.code == 0 and M.valid_image(frame)
+				vim.loop.fs_unlink(part)
+				if fok then
+					vim.loop.fs_rename(frame, path)
+				else
+					vim.loop.fs_unlink(frame)
+				end
+				for _, fn in ipairs(pending or {}) do
+					fn(fok and path or nil)
+				end
+			end)
+			return
+		end
 		local pending = callbacks[entry.id]
 		callbacks[entry.id] = nil
-		local ok = res.code == 0 and M.valid_image(part)
 		if ok then
 			vim.loop.fs_rename(part, path)
 		else

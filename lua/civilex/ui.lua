@@ -5,6 +5,7 @@ local cache = require("civilex.cache")
 local config = require("civilex.config")
 
 local hl_ns = vim.api.nvim_create_namespace("civilex_hl")
+local spinner_frames = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 
 vim.api.nvim_set_hl(0, "CivilexTitle", { default = true, bold = true, fg = "#ffd700" })
 vim.api.nvim_set_hl(0, "CivilexLabel", { default = true, bold = true, fg = "#7aa2f7" })
@@ -50,6 +51,9 @@ M.state = {
 	thumb_wins = {},
 	geometry = {},
 	rendered_sig = nil,
+	spinner_timer = nil,
+	spinner_i = 1,
+	details_scroll = 0,
 	preview_win = nil,
 	preview_buf = nil,
 	preview_return_win = nil,
@@ -57,10 +61,59 @@ M.state = {
 	menu_return = nil,
 	model_sort = nil,
 	menu_query = "",
+	last_model = nil,
+	base_model = nil,
 	augroup = nil,
 }
 
 M.session = nil
+
+local function stop_spinner()
+	local s = M.state
+	if s.spinner_timer then
+		pcall(function() s.spinner_timer:stop() end)
+		pcall(function() s.spinner_timer:close() end)
+		s.spinner_timer = nil
+	end
+end
+
+local function start_spinner()
+	local s = M.state
+	if s.spinner_timer then return end
+	local uv = vim.uv or vim.loop
+	local t = uv.new_timer()
+	s.spinner_timer = t
+	t:start(120, 120, vim.schedule_wrap(function()
+		if not s.active or not s.gallery_buf or not vim.api.nvim_buf_is_valid(s.gallery_buf) then
+			stop_spinner()
+			return
+		end
+		if not s.loading then
+			return
+		end
+		s.spinner_i = ((s.spinner_i or 1) % #spinner_frames) + 1
+		if s.input then return end
+		pcall(function()
+			local line = (function()
+				local count = s.mode == "gallery" and #(s.entries or {}) or #(s.menu_items or {})
+				local name = s.mode == "gallery" and (s.title or "") or (s.menu_title or "")
+				local model = ""
+				if s.base_model and s.base_model ~= "" then model = "  ·  base: " .. s.base_model end
+				local l = string.format(" ◈ %s%s  ·  %d items", (name:gsub("%%s+"," ")):sub(1,36), model, count)
+				local frame = spinner_frames[s.spinner_i or 1] or "…"
+				l = l .. "  " .. frame .. " " .. (s.loading or "")
+				return l
+			end)()
+			vim.bo[s.gallery_buf].modifiable = true
+			vim.api.nvim_buf_set_lines(s.gallery_buf, 0, 1, false, { line })
+			vim.bo[s.gallery_buf].modifiable = false
+			vim.api.nvim_buf_clear_namespace(s.gallery_buf, hl_ns, 0, 1)
+			local endcol = #line
+			vim.api.nvim_buf_set_extmark(s.gallery_buf, hl_ns, 0, 0, { end_row = 0, end_col = endcol, hl_group = "CivilexTitle" })
+			pcall(update_title)
+		end)
+	end))
+end
 
 local function set_lines(buf, lines)
 	vim.bo[buf].modifiable = true
@@ -98,9 +151,14 @@ local function title_line()
 	local s = M.state
 	local count = s.mode == "gallery" and #s.entries or #s.menu_items
 	local name = s.mode == "gallery" and s.title or s.menu_title
-	local line = string.format(" ◈ %s  ·  %d items", short(name, 42), count)
+	local model = ""
+	if s.base_model and s.base_model ~= "" then
+		model = "  ·  base: " .. s.base_model
+	end
+	local line = string.format(" ◈ %s%s  ·  %d items", short(name, 36), model, count)
 	if s.loading then
-		line = line .. "  ·  " .. s.loading
+		local frame = spinner_frames[s.spinner_i or 1] or "…"
+		line = line .. "  " .. frame .. " " .. s.loading
 	end
 	return line
 end
@@ -121,7 +179,7 @@ local function bar_line()
 end
 
 local function hints_line()
-	return " ✦<CR> insert  ⊘N neg  ♥y copy  ↗o post  ▣v list  ▤<Tab> image  ⌕/  ◈m  ⌗t  ⇄s  <Esc> back  q"
+	return " <CR> insert  N neg  y copy  o post  v list  <Tab> image  /a search  m base  M models  s sort  t site  <Esc> back  q"
 end
 
 local function detail_headers()
@@ -133,7 +191,6 @@ local function detail_headers()
 	end
 	return {
 		head,
-		" ◇ hjkl move   <CR> select",
 	}
 end
 
@@ -179,13 +236,13 @@ local function thumb_config(i)
 	local col = base.col + 1 + (i % g.cols) * (g.thumb_width + g.cell_gap)
 	return {
 		relative = "editor",
-		width = g.thumb_width + (selected and 2 or 0),
-		height = g.thumb_height + (selected and 2 or 0),
-		row = row - (selected and 1 or 0),
-		col = col - (selected and 1 or 0),
+		width = g.thumb_width,
+		height = g.thumb_height,
+		row = row,
+		col = col,
 		border = selected and "rounded" or "none",
 		style = "minimal",
-		zindex = (base.zindex or 50) + 10,
+		zindex = (base.zindex or 50) + (selected and 11 or 10),
 		focusable = false,
 	}
 end
@@ -290,7 +347,7 @@ local function render_menu()
 	set_lines(s.gallery_buf, lines)
 	vim.api.nvim_buf_clear_namespace(s.gallery_buf, hl_ns, 0, -1)
 	highlights_bar(lines)
-	local row = 2 + (s.selected - s.page_start)
+	local row = 3 + (s.selected - s.page_start)
 	if row <= #lines - 2 then
 		highlight_range(s.gallery_buf, row - 1, 0, #(lines[row] or ""), "CivilexSelected")
 		vim.api.nvim_win_set_cursor(s.gallery_win, { row, 0 })
@@ -380,6 +437,7 @@ local function update_selection()
 	if #list == 0 then
 		return
 	end
+	s.details_scroll = 0
 	local visible = s.geometry.visible or 1
 	local page_start = math.floor((s.selected - 1) / visible) * visible + 1
 	if page_start ~= s.page_start then
@@ -390,7 +448,7 @@ local function update_selection()
 		vim.api.nvim_buf_clear_namespace(s.gallery_buf, hl_ns, 0, -1)
 		highlights_bar(lines)
 		if s.mode ~= "gallery" or not s.thumbnails or not require("snacks").image.supports_terminal() then
-			local row = 2 + (s.selected - s.page_start)
+			local row = (s.mode == "gallery" and 2 or 3) + (s.selected - s.page_start)
 			if row <= #lines - 2 then
 				highlight_range(s.gallery_buf, row - 1, 0, #(lines[row] or ""), "CivilexSelected")
 				vim.api.nvim_win_set_cursor(s.gallery_win, { row, 0 })
@@ -513,7 +571,7 @@ render_details = function()
 				{ "Steps", meta.steps },
 				{ "CFG", meta.cfg },
 				{ "Seed", meta.seed },
-				{ "Size", meta.width and meta.height and (meta.width .. "x" .. meta.height) or nil },
+				{ "Size", (type(meta.width) == "number" or type(meta.width) == "string") and (type(meta.height) == "number" or type(meta.height) == "string") and (tostring(meta.width) .. "x" .. tostring(meta.height)) or nil },
 				{ "Clip skip", meta.clipSkip },
 				{ "VAE", type(meta.vaes) == "table" and #meta.vaes > 0 and table.concat(meta.vaes, ", ") or nil },
 			}) do
@@ -538,7 +596,8 @@ render_details = function()
 	for _, m in ipairs(marks) do
 		highlight_range(s.details_buf, m[1], m[2], m[3], m[4])
 	end
-	vim.api.nvim_win_set_cursor(s.details_win, { 1, 0 })
+	local top = math.max(1, math.min((s.details_scroll or 0) + 1, #lines))
+	pcall(vim.api.nvim_win_set_cursor, s.details_win, { top, 0 })
 end
 
 local function current_entry()
@@ -553,6 +612,12 @@ local function move(delta)
 	end
 	s.selected = math.max(1, math.min(#list, s.selected + delta))
 	update_selection()
+	if s.mode == "gallery" and s.next_cursor and not s.loading then
+		local remaining = #s.entries - s.selected
+		if remaining <= (s.geometry.visible or 8) then
+			M.actions.load_more()
+		end
+	end
 end
 
 local function insert_text(text)
@@ -639,7 +704,13 @@ local function start_input(prefix)
 	end)
 end
 
-local function prompt_matches(entry, words)
+local function prompt_matches(entry, words, base_model)
+	if base_model and base_model ~= "" then
+		local eb = (entry.baseModel or ""):lower()
+		if not eb:find(base_model:lower(), 1, true) then
+			return false
+		end
+	end
 	local text = (entry.prompt or "")
 		.. " "
 		.. (entry.negative or "")
@@ -658,10 +729,18 @@ local function prompt_matches(entry, words)
 	return true
 end
 
+local function match_words(s)
+	local words = {}
+	for word in (s.filter or ""):gmatch("%S+") do
+		words[#words + 1] = word:lower()
+	end
+	return words
+end
+
 local function search_cache_entries(opts)
 	local out = {}
 	for _, entry in ipairs(cache.load(opts.key)) do
-		if prompt_matches(entry, opts.words) then
+		if prompt_matches(entry, opts.words, opts.base_model) then
 			out[#out + 1] = entry
 		end
 	end
@@ -670,14 +749,12 @@ end
 
 local function update_entries()
 	local s = M.state
-	local words = {}
-	for word in s.filter:gmatch("%S+") do
-		words[#words + 1] = word:lower()
-	end
-	if words[1] then
+	local words = match_words(s)
+	local base = s.base_model
+	if words[1] or (base and base ~= "") then
 		local out = {}
 		for _, entry in ipairs(s.all_entries or {}) do
-			if prompt_matches(entry, words) then
+			if prompt_matches(entry, words, base) then
 				out[#out + 1] = entry
 			end
 		end
@@ -694,7 +771,7 @@ end
 
 local function scan_search_page(opts, cb, retry)
 	local s = M.state
-	api.images_page(s.cfg, { cursor = opts.cursor, period = opts.period, limit = opts.limit }, function(data)
+	api.images_page(s.cfg, { cursor = opts.cursor, period = opts.period, limit = opts.limit, baseModels = opts.base_model }, function(data)
 		if not data then
 			if (retry or 0) < 2 then
 				vim.defer_fn(function()
@@ -708,7 +785,7 @@ local function scan_search_page(opts, cb, retry)
 		local matches = {}
 		for _, image in ipairs(data.items or {}) do
 			local entry = cache.to_entry(image)
-			if entry and entry.likes >= s.cfg.fetch.min_likes and prompt_matches(entry, opts.words) then
+			if entry and entry.likes >= s.cfg.fetch.min_likes and prompt_matches(entry, opts.words, opts.base_model) then
 				matches[#matches + 1] = entry
 			end
 		end
@@ -788,16 +865,19 @@ end
 local function search_keywords(query)
 	local s = M.state
 	local words = {}
-	for word in query:lower():gmatch("%S+") do
+	for word in (query or ""):lower():gmatch("%S+") do
 		words[#words + 1] = word
 	end
-	if #words == 0 then
+	local base = s.base_model or ""
+	if #words == 0 and base == "" then
 		M.actions.apply_filter("")
 		return
 	end
-	local key = cache.scope_key(s.cfg.site, "search-" .. (query:lower():gsub("[^%w]+", "-")))
+	local label = query ~= "" and query or ("base:" .. base)
+	local key = cache.scope_key(s.cfg.site, "search-" .. ((label .. "-" .. base .. "-" .. (s.cfg.fetch.sort or "")):lower():gsub("[^%w]+", "-")))
 	local opts = {
 		words = words,
+		base_model = base ~= "" and base or nil,
 		key = key,
 		cursor = cache.load_cursor(key),
 		period = "AllTime",
@@ -809,12 +889,16 @@ local function search_keywords(query)
 	s.scope_key = key
 	s.search_opts = opts
 	s.query = query
-	s.title = "Civilex: " .. query
+	s.title = query ~= "" and ("Civilex: " .. query) or ("Civilex: " .. base)
 	s.next_cursor = opts.cursor
 	s.all_entries = search_cache_entries(opts)
 	s.search_goal = math.max(s.cfg.fetch.search_target, s.geometry.visible * 2)
 	if #s.all_entries < s.search_goal then
-		vim.notify('civilex: searching "' .. query .. '" on ' .. s.cfg.api_base .. "…", vim.log.levels.INFO)
+		local msg = query ~= "" and ('civilex: searching "' .. query .. '"') or ("civilex: searching base model " .. base)
+		if base ~= "" and query ~= "" then
+			msg = msg .. " (base: " .. base .. ")"
+		end
+		vim.notify(msg .. " on " .. s.cfg.api_base .. "…", vim.log.levels.INFO)
 		continue_search()
 	else
 		s.loading = nil
@@ -925,6 +1009,8 @@ local function close_preview()
 	if back and vim.api.nvim_win_is_valid(back) then
 		vim.api.nvim_set_current_win(back)
 	end
+	render_gallery()
+	render_details()
 end
 
 local function place_preview_image(buf, path)
@@ -937,6 +1023,11 @@ local function place_preview_image(buf, path)
 		snacks.image.placement.clean(buf)
 		snacks.image.placement.new(buf, path, { width = W - 8, height = H - 8 })
 	end)
+end
+
+local function is_video(entry)
+	local u = entry and entry.url or ""
+	return type(u) == "string" and (u:match("%.mp4") or u:match("%.webm") or u:match("%.mov")) or false
 end
 
 local function open_preview()
@@ -952,6 +1043,42 @@ local function open_preview()
 	if not entry then
 		return
 	end
+	if is_video(entry) then
+		local buf = vim.api.nvim_create_buf(false, true)
+		vim.bo[buf].bufhidden = "wipe"
+		local W, H = vim.o.columns, vim.o.lines
+		local win = vim.api.nvim_open_win(buf, false, {
+			relative = "editor",
+			width = W - 4,
+			height = H - 4,
+			row = 2,
+			col = 2,
+			border = "rounded",
+			style = "minimal",
+			zindex = 100,
+			title = " Video · <Tab>/<Esc>/q back ",
+			title_pos = "center",
+		})
+		vim.wo[win].winhighlight = "NormalFloat:Normal"
+		s.preview_win = win
+		s.preview_buf = buf
+		s.preview_entry = entry
+		s.preview_return_win = vim.api.nvim_get_current_win()
+		local opts = { buffer = buf, nowait = true }
+		vim.keymap.set("n", "<Tab>", close_preview, opts)
+		vim.keymap.set("n", "<Esc>", close_preview, opts)
+		vim.keymap.set("n", "q", close_preview, opts)
+		vim.keymap.set("t", "<Esc>", [[<C-\><C-n>]], opts)
+		vim.api.nvim_set_current_win(win)
+		local cmd = { "mpv", "--loop-file=inf", "--really-quiet", "--no-osc", "--no-osd-bar", "--vo=kitty", "--vo-kitty-use-shm=yes", entry.url }
+		vim.fn.termopen(cmd, { on_exit = function()
+			vim.schedule(function()
+				if s.preview_buf == buf then close_preview() end
+			end)
+		end })
+		return
+	end
+
 	local buf = vim.api.nvim_create_buf(false, true)
 	vim.bo[buf].buftype = "nofile"
 	vim.bo[buf].bufhidden = "wipe"
@@ -1039,15 +1166,7 @@ M.actions = {
 	end,
 	start_search = function()
 		local s = M.state
-		if s.mode == "gallery" and s.filter == "" and s.query ~= "" then
-			local saved = s.filter
-			s.filter = s.query
-			start_input("⌕ / ")
-			s.filter = saved
-			s.input_restore = saved
-		else
-			start_input(s.mode == "gallery" and "⌕ / " or "⌕ ")
-		end
+		start_input(s.mode == "gallery" and "⌕ / " or "⌕ ")
 	end,
 	submit_input = function()
 		local s = M.state
@@ -1060,7 +1179,11 @@ M.actions = {
 		s.filter = query
 		if s.mode == "models" then
 			M.actions.load_models(query)
-		elseif s.mode == "tags" or (s.mode == "gallery" and not s.thumbnails) then
+		elseif s.mode == "tags" or s.mode == "base_models" then
+			M.actions.apply_filter(query)
+		elseif s.mode == "gallery" and s.scope_opts and (s.scope_opts.modelVersionId or s.scope_opts.tags) and not s.search_opts then
+			M.actions.apply_filter(query)
+		elseif s.mode == "gallery" and not s.thumbnails and not s.search_opts and not (s.base_model and s.base_model ~= "") then
 			M.actions.apply_filter(query)
 		else
 			search_keywords(query)
@@ -1083,7 +1206,8 @@ M.actions = {
 			words[#words + 1] = word:lower()
 		end
 		local source = s.mode == "gallery" and s.all_entries or s.menu_items_all
-		if not words[1] then
+		local base = s.base_model
+		if not words[1] and not (s.mode == "gallery" and base and base ~= "") then
 			if s.mode == "gallery" then
 				s.entries = s.all_entries
 			else
@@ -1149,18 +1273,52 @@ M.actions = {
 			end)
 		end)
 	end,
+	load_base_models = function()
+		local s = M.state
+		if s.mode == "gallery" then
+			save_menu_return()
+		end
+		local items = {}
+		for _, name in ipairs(s.cfg.base_models or {}) do
+			items[#items + 1] = { text = name, base_model = name }
+		end
+		s.menu_items_all = items
+		set_menu("base_models", items, "Base Models")
+	end,
 	cycle_model_sort = function()
 		local s = M.state
-		local sorts = s.cfg.models.sorts
+		if s.mode == "models" then
+			local sorts = s.cfg.models.sorts
+			local idx = 1
+			for i, name in ipairs(sorts) do
+				if name == s.model_sort then
+					idx = i % #sorts + 1
+					break
+				end
+			end
+			s.model_sort = sorts[idx]
+			M.actions.load_models(s.menu_query)
+			return
+		end
+		local sorts = s.cfg.fetch.sorts or { s.cfg.fetch.sort }
 		local idx = 1
 		for i, name in ipairs(sorts) do
-			if name == s.model_sort then
+			if name == s.cfg.fetch.sort then
 				idx = i % #sorts + 1
 				break
 			end
 		end
-		s.model_sort = sorts[idx]
-		M.actions.load_models(s.menu_query)
+		s.cfg.fetch.sort = sorts[idx]
+		vim.notify("civilex: sort " .. s.cfg.fetch.sort, vim.log.levels.INFO)
+		if s.search_opts then
+			M.actions.refresh()
+		elseif s.scope_opts and (s.scope_opts.modelVersionId or s.scope_opts.tags or s.scope_opts.baseModels) then
+			-- refetch same scope with new sort
+			local key = cache.scope_key(s.cfg.site, (s.scope_key or "scope") .. "-" .. s.cfg.fetch.sort:lower():gsub("[^%w]+","-"))
+			fetch_scope(s.scope_opts, key, s.title)
+		else
+			M.actions.default_scope()
+		end
 	end,
 	load_tags = function()
 		local s = M.state
@@ -1193,33 +1351,64 @@ M.actions = {
 		if not item then
 			return
 		end
-		if s.mode == "models" then
-			local id = item.version.id
+		if s.mode == "base_models" then
+			local base = item.base_model or item.text or ""
+			s.last_model = ""
+			s.base_model = base
 			s.menu_return = nil
+			s.filter = ""
+			s.query = ""
 			fetch_scope(
-				{ modelVersionId = tostring(id) },
-				cache.scope_key(s.cfg.site, "version-" .. id),
-				item.model.name .. " - " .. (item.version.name or "")
+				{ baseModels = base },
+				cache.scope_key(s.cfg.site, "base-" .. base:lower():gsub("[^%w]+", "-") .. "-" .. (s.cfg.fetch.sort or ""):lower():gsub("[^%w]+", "-")),
+				"Base: " .. base
 			)
+		elseif s.mode == "models" then
+			local base = item.version and item.version.baseModel or ""
+			local id = item.version and item.version.id
+			s.last_model = ""
+			s.base_model = base
+			s.menu_return = nil
+			s.filter = ""
+			s.query = ""
+			if id then
+				vim.notify("civilex: loading prompts for " .. (item.model.name or "model"), vim.log.levels.INFO)
+				fetch_scope(
+					{ modelVersionId = tostring(id) },
+					cache.scope_key(s.cfg.site, "version-" .. id),
+					item.model.name .. " - " .. (item.version.name or "")
+				)
+			elseif base ~= "" then
+				search_keywords("")
+			end
 		elseif s.mode == "tags" then
 			M.actions.load_models("", { tag = item.text })
 		end
 	end,
 	load_more = function()
 		local s = M.state
-		if s.mode ~= "gallery" or not s.next_cursor then
+		if s.mode ~= "gallery" then
 			vim.notify("civilex: no more pages for this scope", vim.log.levels.INFO)
 			return
 		end
 		if s.search_opts then
+			if not s.next_cursor and not (s.search_opts and s.search_opts.cursor) then
+				vim.notify("civilex: no more pages for this scope", vim.log.levels.INFO)
+				return
+			end
 			s.search_goal = s.search_goal + math.max(s.geometry.visible * 2, s.cfg.fetch.search_target)
 			continue_search()
+			return
+		end
+		if not s.next_cursor then
+			vim.notify("civilex: no more pages for this scope", vim.log.levels.INFO)
 			return
 		end
 		local token = s.token
 		vim.notify("civilex: loading more…", vim.log.levels.INFO)
 		api.images_page(s.cfg, {
 			modelVersionId = s.scope_opts.modelVersionId,
+			baseModels = s.scope_opts.baseModels,
 			tags = s.scope_opts.tags,
 			cursor = s.next_cursor,
 		}, function(data)
@@ -1275,7 +1464,9 @@ M.actions = {
 		s.search_opts = nil
 		s.query = ""
 		M.actions.apply_filter("")
-		fetch_scope({}, cache.scope_key(s.cfg.site, "top-month"), "Top prompts (Month)")
+		local sort = s.cfg.fetch.sort or "Most Reactions"
+		local period = s.cfg.fetch.period or "Month"
+		fetch_scope({}, cache.scope_key(s.cfg.site, "top-" .. period:lower():gsub("[^%w]+","-") .. "-" .. sort:lower():gsub("[^%w]+","-")), "Top prompts (" .. period .. ", " .. sort .. ")")
 	end,
 	back = function()
 		local s = M.state
@@ -1347,6 +1538,82 @@ local function map_keys(buf)
 	map("<C-u>", function()
 		move(-page_step())
 	end, "Previous page")
+	map("<C-j>", function()
+		local s = M.state
+		pcall(function()
+			if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then
+				vim.api.nvim_win_call(s.details_win, function()
+					vim.cmd("normal! 5\\<C-e>")
+				end)
+				local pos = vim.api.nvim_win_get_cursor(s.details_win)
+				s.details_scroll = math.max(0, pos[1] - 1)
+			end
+		end)
+	end, "Scroll details down")
+	map("<C-k>", function()
+		local s = M.state
+		pcall(function()
+			if s.details_win and vim.api.nvim_win_is_valid(s.details_win) then
+				vim.api.nvim_win_call(s.details_win, function()
+					vim.cmd("normal! 5\\<C-y>")
+				end)
+				local pos = vim.api.nvim_win_get_cursor(s.details_win)
+				s.details_scroll = math.max(0, pos[1] - 1)
+			end
+		end)
+	end, "Scroll details up")
+	map("<ScrollWheelDown>", function() move(row_step()) end, "Scroll down")
+	map("<ScrollWheelUp>", function() move(-row_step()) end, "Scroll up")
+	vim.keymap.set("n", "<LeftMouse>", function()
+		local s = M.state
+		local m = vim.fn.getmousepos()
+		if s.mode ~= "gallery" or not s.thumbnails or not require("snacks").image.supports_terminal() then
+			-- list/menu: select by line
+			local line = m.line
+			local idx
+			if s.mode == "gallery" then
+				idx = s.page_start + (line - 2)
+			else
+				idx = s.page_start + (line - 3)
+			end
+			local list = s.mode == "gallery" and s.entries or s.menu_items
+			if idx >= 1 and idx <= #list then
+				s.selected = idx
+				update_selection()
+			end
+			return
+		end
+		local g = s.geometry
+		if not g.cols then return end
+		local winrow = m.winrow
+		local wincol = m.wincol
+		local grid_row = math.floor((winrow - 2) / g.cell_h)
+		local grid_col = math.floor((wincol - 2) / (g.thumb_width + g.cell_gap))
+		if grid_row < 0 or grid_col < 0 or grid_col >= g.cols or grid_row >= g.rows then return end
+		local idx = s.page_start + grid_row * g.cols + grid_col
+		if idx >= 1 and idx <= #s.entries then
+			s.selected = idx
+			update_selection()
+		end
+	end, { buffer = buf, nowait = true, desc = "Select image" })
+	vim.keymap.set("n", "<2-LeftMouse>", function()
+		local s = M.state
+		local m = vim.fn.getmousepos()
+		if s.mode ~= "gallery" then return end
+		local g = s.geometry
+		if s.thumbnails and require("snacks").image.supports_terminal() and g.cols then
+			local grid_row = math.floor((m.winrow - 2) / g.cell_h)
+			local grid_col = math.floor((m.wincol - 2) / (g.thumb_width + g.cell_gap))
+			if grid_row >= 0 and grid_col >= 0 and grid_col < g.cols and grid_row < g.rows then
+				local idx = s.page_start + grid_row * g.cols + grid_col
+				if idx >= 1 and idx <= #s.entries then
+					s.selected = idx
+					update_selection()
+				end
+			end
+		end
+		open_preview()
+	end, { buffer = buf, nowait = true, desc = "Open preview" })
 	map("<CR>", function()
 		if M.state.mode == "gallery" then
 			M.actions.insert_prompt()
@@ -1361,12 +1628,18 @@ local function map_keys(buf)
 	map("v", "toggle_view", "Toggle thumbnails/list")
 	map("<Tab>", "toggle_preview", "Fullscreen image")
 	map("S", "cycle_model_sort", "Cycle model sort")
+	map("s", "cycle_model_sort", "Sort")
 	map("/", "start_search", "Search prompts")
+	map("a", "start_search", "Edit/search")
+	map("A", "start_search", "Edit/search")
 	map("m", function()
+		M.actions.load_base_models()
+	end, "Browse base models")
+	map("M", function()
 		M.actions.load_models("")
 	end, "Browse models")
-	map("t", "load_tags", "Browse tags")
-	map("s", "switch_site", "Switch site")
+	map("t", "switch_site", "Switch site (.com/.red)")
+	map("T", "load_tags", "Browse tags")
 	map("L", "load_more", "Load more")
 	map("r", "refresh", "Refresh")
 	map("q", "close", "Close")
@@ -1382,6 +1655,7 @@ function M.close()
 	if not s.active then
 		return
 	end
+	stop_spinner()
 	M.session = {
 		site = s.cfg and s.cfg.site,
 		mode = s.mode,
@@ -1401,6 +1675,8 @@ function M.close()
 		menu_items = s.menu_items,
 		menu_items_all = s.menu_items_all,
 		menu_title = s.menu_title,
+		last_model = s.last_model,
+		base_model = s.base_model,
 	}
 	s.token = (s.token or 0) + 1
 	s.loading = nil
@@ -1417,7 +1693,7 @@ function M.close()
 	if s.details_buf and vim.api.nvim_buf_is_valid(s.details_buf) then
 		vim.api.nvim_buf_clear_namespace(s.details_buf, hl_ns, 0, -1)
 	end
-	for _, win in ipairs({ s.gallery_win, s.details_win }) do
+for _, win in ipairs({ s.gallery_win, s.details_win }) do
 		if win and vim.api.nvim_win_is_valid(win) then
 			vim.api.nvim_win_close(win, true)
 		end
@@ -1511,6 +1787,8 @@ function M.open(cfg, start_mode)
 		s.query = session.query
 		s.next_cursor = session.next_cursor
 		s.thumbnails = session.thumbnails
+		s.last_model = session.last_model
+		s.base_model = session.base_model
 		s.menu_items = session.menu_items
 		s.menu_items_all = session.menu_items_all
 		s.menu_title = session.menu_title
@@ -1546,6 +1824,7 @@ function M.open(cfg, start_mode)
 
 	map_keys(gallery_buf)
 	map_keys(details_buf)
+	start_spinner()
 
 	vim.api.nvim_create_autocmd("WinClosed", {
 		group = s.augroup,
@@ -1571,7 +1850,16 @@ function M.open(cfg, start_mode)
 	render_gallery()
 	render_details()
 
-	if start_mode == "models" then
+	if start_mode == "gallery" then
+		s.mode = "gallery"
+		s.menu_return = nil
+		if not s.entries[1] then
+			M.actions.default_scope()
+		else
+			render_gallery()
+			render_details()
+		end
+	elseif start_mode == "models" then
 		M.actions.load_models("")
 	elseif start_mode == "tags" then
 		M.actions.load_tags()

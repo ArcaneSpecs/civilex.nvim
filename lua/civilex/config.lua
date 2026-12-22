@@ -53,12 +53,35 @@ M.defaults = {
 		sort = "Most Reactions",
 		period = "Month",
 		min_likes = 0,
+		sorts = { "Most Reactions", "Most Comments", "Most Collected", "Newest", "Oldest" },
 	},
 	models = {
 		limit = 50,
 		sort = "Most Images",
 		period = "AllTime",
 		sorts = { "Most Images", "Most Downloaded", "Most Liked", "Newest" },
+	},
+	base_models = {
+		"Krea 2",
+		"SDXL 1.0",
+		"SDXL Lightning",
+		"SD 1.5",
+		"Pony",
+		"Flux.1 D",
+		"Flux.1 S",
+		"Illustrious",
+		"Qwen",
+		"ZImageTurbo",
+		"ZImageBase",
+		"Wan Video 14B t2v",
+		"Hunyuan Video",
+		"LTXV",
+		"CogVideoX",
+		"NoobAI",
+		"SD 3",
+		"SD 3.5",
+		"PixArt a",
+		"Other",
 	},
 	ui = {
 		width = 0.96,
@@ -81,12 +104,16 @@ M.defaults = {
 function M.get(opts)
 	local cfg = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
 	cfg.api_base = M.sites[cfg.site] or M.sites.red
+	if opts == nil or opts.browsing_level == nil then
+		cfg.browsing_level = cfg.site == "com" and 1 or 31
+	end
 	return cfg
 end
 
 function M.set_site(cfg, site)
 	cfg.site = M.sites[site] and site or "red"
 	cfg.api_base = M.sites[cfg.site]
+	cfg.browsing_level = cfg.site == "com" and 1 or 31
 	return cfg.api_base
 end
 
